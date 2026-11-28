@@ -226,6 +226,37 @@ function setupEventListeners() {
     commForm.addEventListener('submit', handleCommunityReport);
   }
 
+  // Shroud Toggle
+  const shroudCheck = document.getElementById('toggleShroudCheck');
+  if (shroudCheck) {
+    shroudCheck.addEventListener('change', (e) => {
+      const shroudEl = document.getElementById('shroudGraphic');
+      if (shroudEl) {
+        shroudEl.style.display = e.target.checked ? 'block' : 'none';
+      }
+      updateCadrSimulator();
+    });
+  }
+
+  // Certificate Modal Controls
+  const openCertBtn = document.getElementById('openCertBtn');
+  const closeCertBtn = document.getElementById('closeCertBtn');
+  const certModal = document.getElementById('certModal');
+  if (openCertBtn && certModal) {
+    openCertBtn.addEventListener('click', () => {
+      const cigsVal = document.getElementById('impactCigsSeason').innerText.replace('≈ ', '');
+      const sootVal = document.getElementById('impactSootMg').innerText;
+      const co2Val = document.getElementById('impactCo2Season').innerText.replace('≈ ', '');
+      document.getElementById('certCigs').innerText = cigsVal;
+      document.getElementById('certSoot').innerText = sootVal;
+      document.getElementById('certCo2').innerText = co2Val;
+      certModal.classList.remove('hidden');
+    });
+  }
+  if (closeCertBtn && certModal) {
+    closeCertBtn.addEventListener('click', () => certModal.classList.add('hidden'));
+  }
+
   // Window resize chart re-render
   window.addEventListener('resize', () => {
     if (state.inversionData) drawInversionChart();
@@ -293,7 +324,7 @@ async function refreshCityData() {
   }
 }
 
-// Update Top Overview Cards
+// Update Top Overview Cards & Radial Gauge
 function updateOverviewUI(city, inversion) {
   document.getElementById('currentCityHeading').innerText = city.name;
   document.getElementById('aqiValue').innerText = city.baseline_aqi;
@@ -301,12 +332,43 @@ function updateOverviewUI(city, inversion) {
   document.getElementById('pm10Value').innerText = city.pm10;
   document.getElementById('weatherDisplay').innerText = `${city.temp}°C`;
   document.getElementById('windDisplay').innerText = `Wind: ${city.wind_speed} km/h • RH: ${city.humidity}%`;
-  document.getElementById('safeWindowDisplay').innerText = city.safe_ventilation_window;
+  document.getElementById('safeWindowDisplay').innerText = `${city.safe_ventilation_window} (Optimal 15-min air exchange)`;
   document.getElementById('inversionBadge').innerText = `${city.inversion_severity} Trap`;
+
+  // Update Radial Gauge Arc (0 to 500 AQI scale)
+  const aqi = Math.min(500, Math.max(0, city.baseline_aqi));
+  const maxDash = 320;
+  const strokeOffset = maxDash - (aqi / 500.0) * 240;
+  const arc = document.getElementById('aqiGaugeArc');
+  const catBadge = document.getElementById('aqiCategoryBadge');
+  if (arc) {
+    arc.style.strokeDashoffset = strokeOffset;
+    if (aqi <= 50) {
+      arc.style.stroke = '#10b981';
+      if (catBadge) { catBadge.innerText = 'GOOD'; catBadge.className = 'text-[10px] font-bold uppercase tracking-wider text-emerald-400 mt-0.5'; }
+    } else if (aqi <= 100) {
+      arc.style.stroke = '#06b6d4';
+      if (catBadge) { catBadge.innerText = 'MODERATE'; catBadge.className = 'text-[10px] font-bold uppercase tracking-wider text-cyan-400 mt-0.5'; }
+    } else if (aqi <= 200) {
+      arc.style.stroke = '#f59e0b';
+      if (catBadge) { catBadge.innerText = 'UNHEALTHY'; catBadge.className = 'text-[10px] font-bold uppercase tracking-wider text-amber-400 mt-0.5'; }
+    } else {
+      arc.style.stroke = '#f43f5e';
+      if (catBadge) { catBadge.innerText = 'HAZARDOUS'; catBadge.className = 'text-[10px] font-bold uppercase tracking-wider text-rose-400 mt-0.5'; }
+    }
+  }
 
   // Berkeley Earth cigarettes equiv formula: 22 ug/m3 PM2.5 = 1 cigarette
   const cigs = (city.pm25 / 22.0).toFixed(1);
   document.getElementById('cigEquivValue').innerText = `≈ ${cigs} cigs/day`;
+
+  // Live Phase Clock update
+  const clockEl = document.getElementById('livePhaseClock');
+  const now = new Date();
+  const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (clockEl) {
+    clockEl.innerText = `${timeStr} • Inversion Break (Safe Flush Window)`;
+  }
 }
 
 // Draw 24-Hour Diurnal Boundary Layer & Smog Dispersion Canvas Chart
@@ -376,7 +438,23 @@ function drawInversionChart() {
     ctx.fillText(`${valPBL}m`, width - padding.right + 8, y + 3);
   }
 
-  // Draw PBL Height Area and Line (Cyan)
+  // Draw PBL Height Area Gradient Fill (Cyan)
+  const gradPBL = ctx.createLinearGradient(0, padding.top, 0, height - padding.bottom);
+  gradPBL.addColorStop(0, 'rgba(6, 182, 212, 0.22)');
+  gradPBL.addColorStop(1, 'rgba(6, 182, 212, 0.01)');
+  ctx.fillStyle = gradPBL;
+  ctx.beginPath();
+  ctx.moveTo(padding.left, height - padding.bottom);
+  curve.forEach((pt, idx) => {
+    const x = padding.left + (idx / 23) * chartW;
+    const y = padding.top + chartH - (pt.pbl_height_m / maxPBL) * chartH;
+    ctx.lineTo(x, y);
+  });
+  ctx.lineTo(padding.left + chartW, height - padding.bottom);
+  ctx.closePath();
+  ctx.fill();
+
+  // Draw PBL Height Line (Cyan)
   ctx.beginPath();
   curve.forEach((pt, idx) => {
     const x = padding.left + (idx / 23) * chartW;
@@ -388,7 +466,7 @@ function drawInversionChart() {
   ctx.lineWidth = 2.5;
   ctx.stroke();
 
-  // Draw Ground PM2.5 Line (Rose / Amber)
+  // Draw Ground PM2.5 Line (Rose / Amber with glow)
   ctx.beginPath();
   curve.forEach((pt, idx) => {
     const x = padding.left + (idx / 23) * chartW;
@@ -398,10 +476,32 @@ function drawInversionChart() {
   });
   ctx.strokeStyle = '#f43f5e';
   ctx.lineWidth = 2.5;
-  ctx.shadowColor = 'rgba(244, 63, 94, 0.5)';
-  ctx.shadowBlur = 8;
+  ctx.shadowColor = 'rgba(244, 63, 94, 0.6)';
+  ctx.shadowBlur = 10;
   ctx.stroke();
   ctx.shadowBlur = 0;
+
+  // Draw Glowing Vertical Indicator for Current Hour (NOW)
+  const nowH = (new Date()).getHours() + (new Date()).getMinutes() / 60.0;
+  if (nowH >= 0 && nowH <= 23) {
+    const xNow = padding.left + (nowH / 23) * chartW;
+    ctx.strokeStyle = '#10b981';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(xNow, padding.top);
+    ctx.lineTo(xNow, height - padding.bottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = '#10b981';
+    ctx.beginPath();
+    ctx.arc(xNow, padding.top + 4, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = 'bold 9px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('NOW', xNow, padding.top - 4);
+  }
 
   // X-Axis Hour Labels
   ctx.fillStyle = '#64748b';
@@ -588,11 +688,15 @@ async function updateCadrSimulator() {
       })
     });
     const d = await res.json();
+    const hasShroud = document.getElementById('toggleShroudCheck')?.checked ?? true;
+    const finalCadr = hasShroud ? Math.round(d.cadr_cfm * 1.18 * 10) / 10 : d.cadr_cfm;
+    const finalAch = hasShroud ? Math.round(d.ach_purifier * 1.18 * 10) / 10 : d.ach_purifier;
+    const finalTime = hasShroud ? Math.round((d.time_to_80_reduction_min / 1.18) * 10) / 10 : d.time_to_80_reduction_min;
 
-    document.getElementById('resCadr').innerText = `${d.cadr_cfm} CFM`;
-    document.getElementById('resCadrM3').innerText = `${d.cadr_m3h} m³/h`;
-    document.getElementById('resAch').innerText = `${d.ach_purifier} ACH`;
-    document.getElementById('resTimeClean').innerText = `${d.time_to_80_reduction_min} min`;
+    document.getElementById('resCadr').innerText = `${finalCadr} CFM`;
+    document.getElementById('resCadrM3').innerText = `${Math.round(finalCadr * 1.699)} m³/h`;
+    document.getElementById('resAch').innerText = `${finalAch} ACH`;
+    document.getElementById('resTimeClean').innerText = `${finalTime} min`;
     document.getElementById('resSavings').innerText = `$${d.savings_usd}`;
 
   } catch (err) {
