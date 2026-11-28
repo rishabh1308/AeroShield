@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from smog_physics import InversionPhysics, IAQPhysics, HealthImpactMetrics, URBAN_PROFILES
-from ai_engine import engine
+from ai_engine import engine, SUPPORTED_MODELS
 
 app = FastAPI(
     title="AeroShield AI API",
@@ -91,10 +91,14 @@ class ChatRequest(BaseModel):
     message: str
     city_id: str = "delhi_ncr"
     family_profile: Optional[Dict[str, Any]] = None
+    model: Optional[str] = "gemini-2.5-pro"
     force_edge_ai: bool = False
 
 class KeyConfig(BaseModel):
     api_key: str
+
+class ModelConfig(BaseModel):
+    model: str
 
 class RoutineRequest(BaseModel):
     city_id: str = "delhi_ncr"
@@ -129,13 +133,32 @@ class CommunityReportRequest(BaseModel):
 # API Endpoints
 @app.get("/api/status")
 def get_status():
+    active_label = SUPPORTED_MODELS.get(engine.current_model, "Google Gemini 2.5 Pro") if engine.has_working_gemini else "AeroShield Edge Environmental AI (Offline Resilient)"
     return {
         "status": "online",
         "service": "AeroShield AI",
         "version": "1.0.0",
-        "active_engine": "Gemini 2.5 Flash (Cloud)" if engine.has_working_gemini else "AeroShield Edge Environmental AI (Offline Resilient)",
+        "active_engine": active_label,
+        "active_model": engine.current_model,
         "has_gemini_key": bool(engine.api_key),
+        "supported_models": SUPPORTED_MODELS,
         "supported_cities": list(URBAN_PROFILES.keys())
+    }
+
+@app.get("/api/models")
+def get_models():
+    return {
+        "active_model": engine.current_model,
+        "models": SUPPORTED_MODELS
+    }
+
+@app.post("/api/config/model")
+def configure_model(payload: ModelConfig):
+    selected = engine.set_model(payload.model)
+    return {
+        "success": True,
+        "active_model": selected,
+        "label": SUPPORTED_MODELS.get(selected, selected)
     }
 
 @app.post("/api/config/key")
@@ -143,7 +166,7 @@ def configure_key(payload: KeyConfig):
     success = engine.update_api_key(payload.api_key)
     return {
         "success": success,
-        "message": "Gemini API key updated successfully." if success else "Key set, but failed to connect to Gemini API. Edge AI remains active."
+        "message": f"Gemini API key updated successfully. Active flagship model: {SUPPORTED_MODELS.get(engine.current_model)}" if success else "Key set, but failed to connect to Gemini API. Edge AI remains active."
     }
 
 @app.get("/api/cities")
@@ -187,6 +210,7 @@ def assistant_chat(payload: ChatRequest):
         message=payload.message,
         city_id=payload.city_id,
         family_profile=payload.family_profile,
+        model=payload.model,
         force_edge_ai=payload.force_edge_ai
     )
 

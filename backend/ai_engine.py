@@ -1,6 +1,7 @@
 """
 AeroShield AI - GenAI Environmental Intelligence Assistant
-Integrates Google Gemini 2.5 / 1.5 Pro & Flash with an Edge Expert Environmental System
+Integrates Google Gemini 2.5 Pro (Flagship Reasoning), Gemini 2.5 Flash,
+and Gemini 1.5 Pro with an Edge Expert Environmental System
 as an offline-resilient, multi-modal reasoning engine for winter smog navigation.
 """
 
@@ -13,9 +14,17 @@ from smog_physics import InversionPhysics, IAQPhysics, HealthImpactMetrics, URBA
 logger = logging.getLogger("AeroShieldAI.Engine")
 logging.basicConfig(level=logging.INFO)
 
+SUPPORTED_MODELS = {
+    "gemini-2.5-pro": "Gemini 2.5 Pro (Flagship Deep Reasoning)",
+    "gemini-2.5-flash": "Gemini 2.5 Flash (Low Latency / High Speed)",
+    "gemini-1.5-pro": "Gemini 1.5 Pro (Extended Context)",
+    "edge-ai": "AeroShield Edge Environmental AI (Offline Resilient)"
+}
+
 class AeroShieldAIEngine:
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, api_key: Optional[str] = None, default_model: str = "gemini-2.5-pro"):
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        self.current_model = default_model
         self.client = None
         self.has_working_gemini = False
         self._init_gemini()
@@ -25,6 +34,12 @@ class AeroShieldAIEngine:
         self.api_key = key.strip()
         return self._init_gemini()
 
+    def set_model(self, model_name: str) -> str:
+        """Switch active Gemini model version."""
+        if model_name in SUPPORTED_MODELS:
+            self.current_model = model_name
+        return self.current_model
+
     def _init_gemini(self) -> bool:
         if not self.api_key:
             self.has_working_gemini = False
@@ -33,7 +48,7 @@ class AeroShieldAIEngine:
             from google import genai
             self.client = genai.Client(api_key=self.api_key)
             self.has_working_gemini = True
-            logger.info("Google Gemini Client initialized successfully.")
+            logger.info("Google Gemini Client initialized successfully with GenAI SDK.")
             return True
         except Exception as e:
             logger.warning(f"Gemini client initialization failed: {e}. Edge AI fallback will be active.")
@@ -46,11 +61,16 @@ class AeroShieldAIEngine:
         city_id: str = "delhi_ncr",
         family_profile: Optional[Dict[str, Any]] = None,
         conversation_history: Optional[List[Dict[str, str]]] = None,
+        model: Optional[str] = None,
         force_edge_ai: bool = False
     ) -> Dict[str, Any]:
         """
-        Processes user query through Gemini (when online/configured) or the Edge Environmental AI.
+        Processes user query through Gemini (Pro/Flash) or Edge Environmental AI.
         """
+        chosen_model = model or self.current_model
+        if chosen_model == "edge-ai":
+            force_edge_ai = True
+
         city_data = URBAN_PROFILES.get(city_id, URBAN_PROFILES["delhi_ncr"])
         family = family_profile or {
             "infants": 0,
@@ -62,7 +82,6 @@ class AeroShieldAIEngine:
             "heating_source": "Electric Convector"
         }
 
-        # Build context parameters
         current_aqi = city_data["baseline_aqi"]
         current_pm25 = city_data["pm25"]
         inversion = city_data["inversion_severity"]
@@ -71,6 +90,8 @@ class AeroShieldAIEngine:
         # Try Gemini Cloud AI first if available and not forced to edge
         if self.has_working_gemini and self.client and not force_edge_ai:
             try:
+                from google.genai import types
+
                 system_instruction = f"""
 You are AeroShield AI, an authoritative, deeply caring, and scientifically rigorous GenAI Assistant for Severe Winter Smog & Urban Air Pollution.
 Current Location: {city_data['name']} (AQI: {current_aqi}, PM2.5: {current_pm25} µg/m³, Inversion Level: {inversion}).
@@ -84,14 +105,24 @@ Guidelines:
 3. Recommend actionable low-emission daily routines, indoor air quality hacks (Corsi-Rosenthal box, wet mopping, window sealing), and clean heating alternatives.
 4. Keep tone compassionate, clear, structured, and empower community collective action.
 """
-                # Make live Gemini call
-                response = self.client.models.generate_content(
-                    model="gemini-2.5-flash",
-                    contents=f"System Instruction: {system_instruction}\nUser Query: {message}"
+                config = types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    temperature=0.3,
+                    max_output_tokens=2048,
                 )
+
+                # Make call with selected flagship model (default: gemini-2.5-pro)
+                response = self.client.models.generate_content(
+                    model=chosen_model if chosen_model != "edge-ai" else "gemini-2.5-pro",
+                    contents=message,
+                    config=config
+                )
+
                 if response and response.text:
+                    model_label = SUPPORTED_MODELS.get(chosen_model, f"Google {chosen_model}")
                     return {
-                        "source": "Gemini 2.5 Flash (Cloud Neural Engine)",
+                        "source": f"{model_label} (Cloud Neural Engine)",
+                        "model": chosen_model,
                         "response": response.text,
                         "aqi_context": current_aqi,
                         "pm25_context": current_pm25,
@@ -100,7 +131,7 @@ Guidelines:
                         "action_cards": self._extract_action_cards(message, city_data, family)
                     }
             except Exception as e:
-                logger.warning(f"Live Gemini API request failed: {e}. Falling back gracefully to Edge AI Engine.")
+                logger.warning(f"Live Gemini API ({chosen_model}) request failed: {e}. Falling back gracefully to Edge AI Engine.")
 
         # Fallback to Edge Environmental AI Engine
         return self._edge_ai_reasoning(message, city_data, family)
@@ -194,10 +225,10 @@ Guidelines:
 
         impact_calc = HealthImpactMetrics.calculate_impact(
             ambient_pm25=city["pm25"],
-            indoor_unmitigated_pm25=city["pm25"] * 0.72,  # Natural infiltration leaky home
-            indoor_mitigated_pm25=28.0,                   # With Corsi-Rosenthal / HEPA + sealing
+            indoor_unmitigated_pm25=city["pm25"] * 0.72,
+            indoor_mitigated_pm25=28.0,
             commute_unmitigated_pm25=city["pm25"] * 1.1,
-            commute_mitigated_pm25=45.0,                  # Sealed metro / N95
+            commute_mitigated_pm25=45.0,
             demographics=family_profile
         )
 
@@ -218,7 +249,6 @@ Guidelines:
         response_text = ""
         action_cards = []
 
-        # Topic 1: Asthma / Children / Vulnerable Health Protocols
         if any(w in q_lower for w in ["asthma", "child", "baby", "cough", "breath", "elderly", "chest", "wheez"]):
             response_text = (
                 f"### 🛡️ Vulnerable Health & Asthma Defense Protocol for {city_data['name']}\n\n"
@@ -240,8 +270,6 @@ Guidelines:
                 {"title": "Saline Rinse", "desc": "Twice daily nasal flush to clear trapped particulates", "icon": "droplet"},
                 {"title": "Zero Morning Exertion", "desc": "Keep children completely indoors before 10 AM", "icon": "clock"}
             ]
-
-        # Topic 2: Corsi-Rosenthal Box / DIY IAQ Hacks
         elif any(w in q_lower for w in ["corsi", "diy", "purifier", "filter", "hack", "indoor", "clean air", "merv"]):
             response_text = (
                 f"### 🌀 DIY Indoor Air Quality Hacks & Corsi-Rosenthal Engineering\n\n"
@@ -266,8 +294,6 @@ Guidelines:
                 {"title": "Cardboard Shroud", "desc": "Add a circular face shroud for +20% CFM gain", "icon": "sparkles"},
                 {"title": "Wet Mop Only", "desc": "Stops 75% particulate resuspension", "icon": "check-circle"}
             ]
-
-        # Topic 3: Daily Routine / When to open windows / Commute
         elif any(w in q_lower for w in ["routine", "window", "open", "commute", "walk", "exercise", "when", "time", "schedule"]):
             response_text = (
                 f"### ⏰ Temperature Inversion Daily Guide for {city_data['name']}\n\n"
@@ -284,8 +310,6 @@ Guidelines:
                 {"title": "Recirculate Cabin Air", "desc": "Cut car commute PM2.5 by 82%", "icon": "navigation"},
                 {"title": "No Morning Runs", "desc": "Shift physical workouts to filtered indoors", "icon": "slash"}
             ]
-
-        # Topic 4: Heating / Sustainable Alternatives / Community
         elif any(w in q_lower for w in ["heat", "burn", "wood", "coal", "angithi", "heater", "electric", "community", "neighbor"]):
             response_text = (
                 f"### 🌿 Sustainable Clean Heating & Community Smog Defense\n\n"
@@ -306,8 +330,6 @@ Guidelines:
                 {"title": "Bubble Wrap Window Hack", "desc": "Cuts heat loss by 35% cheaply", "icon": "layers"},
                 {"title": "Report Open Burning", "desc": "Trigger rapid neighborhood ward action", "icon": "alert-triangle"}
             ]
-
-        # Default comprehensive overview
         else:
             response_text = (
                 f"### 🛡️ AeroShield AI - Winter Smog Defense for {city_data['name']}\n\n"
@@ -326,6 +348,7 @@ Guidelines:
 
         return {
             "source": "AeroShield Edge Environmental AI (Offline Resilient)",
+            "model": "edge-ai",
             "response": response_text,
             "aqi_context": city_data["baseline_aqi"],
             "pm25_context": city_data["pm25"],
@@ -341,5 +364,4 @@ Guidelines:
             {"title": "N95 Sealed Fit", "desc": "Zero cheek gap for outdoor transit", "icon": "check-circle"}
         ]
 
-# Global singleton engine instance
 engine = AeroShieldAIEngine()

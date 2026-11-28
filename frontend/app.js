@@ -7,9 +7,10 @@
 // Global State
 const state = {
   currentCityId: 'delhi_ncr',
+  currentModel: 'gemini-2.5-pro',
   currentCityData: null,
   inversionData: null,
-  activeEngine: 'Gemini 2.5 + Edge AI',
+  activeEngine: 'Gemini 2.5 Pro (Flagship)',
   familyProfile: {
     children: 1,
     elderly: 1,
@@ -113,6 +114,24 @@ function setupEventListeners() {
     citySelect.addEventListener('change', (e) => {
       state.currentCityId = e.target.value;
       refreshCityData();
+    });
+  }
+
+  // Model Selector Change
+  const modelSelect = document.getElementById('modelSelect');
+  const modalModelSelect = document.getElementById('modalModelSelect');
+  if (modelSelect) {
+    modelSelect.addEventListener('change', async (e) => {
+      state.currentModel = e.target.value;
+      if (modalModelSelect) modalModelSelect.value = state.currentModel;
+      await updateModelConfig(state.currentModel);
+    });
+  }
+  if (modalModelSelect) {
+    modalModelSelect.addEventListener('change', async (e) => {
+      state.currentModel = e.target.value;
+      if (modelSelect) modelSelect.value = state.currentModel;
+      await updateModelConfig(state.currentModel);
     });
   }
 
@@ -223,7 +242,14 @@ async function loadInitialData() {
       fetch(`/api/community/actions?city_id=${state.currentCityId}`).then(r => r.json())
     ]);
 
-    // Update status badge
+    // Update status badge & model
+    if (statusRes.active_model) {
+      state.currentModel = statusRes.active_model;
+      const mSel = document.getElementById('modelSelect');
+      const modalMSel = document.getElementById('modalModelSelect');
+      if (mSel) mSel.value = state.currentModel;
+      if (modalMSel) modalMSel.value = state.currentModel;
+    }
     if (statusRes.active_engine) {
       document.getElementById('engineBadge').innerText = statusRes.active_engine;
       document.getElementById('chatEngineLabel').innerText = `[${statusRes.active_engine}]`;
@@ -426,7 +452,8 @@ async function handleChatSubmit(e) {
       body: JSON.stringify({
         message,
         city_id: state.currentCityId,
-        family_profile: state.familyProfile
+        family_profile: state.familyProfile,
+        model: state.currentModel
       })
     });
     const data = await res.json();
@@ -708,6 +735,22 @@ async function handleSaveApiKey() {
     document.getElementById('chatEngineLabel').innerText = `[${statusRes.active_engine}]`;
   } catch (err) {
     console.error('Key update error:', err);
+  }
+}
+
+// Update Active Model Configuration
+async function updateModelConfig(modelName) {
+  try {
+    const res = await fetch('/api/config/model', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: modelName })
+    });
+    const d = await res.json();
+    document.getElementById('engineBadge').innerText = d.label;
+    document.getElementById('chatEngineLabel').innerText = `[${d.label}]`;
+  } catch (err) {
+    console.error('Model switch error:', err);
   }
 }
 

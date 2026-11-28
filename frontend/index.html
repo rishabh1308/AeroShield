@@ -45,10 +45,23 @@
           </select>
         </div>
 
+        <!-- Model Selector -->
+        <div class="flex items-center space-x-2 bg-slate-800/80 border border-slate-700 rounded-lg px-3 py-1.5 shadow-inner">
+          <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+          </svg>
+          <select id="modelSelect" class="bg-transparent text-sm font-medium text-emerald-300 outline-none cursor-pointer">
+            <option value="gemini-2.5-pro" selected>Gemini 2.5 Pro (Flagship Reasoning)</option>
+            <option value="gemini-2.5-flash">Gemini 2.5 Flash (Ultra Fast)</option>
+            <option value="gemini-1.5-pro">Gemini 1.5 Pro (Deep Context)</option>
+            <option value="edge-ai">AeroShield Edge AI (Offline Resilient)</option>
+          </select>
+        </div>
+
         <!-- AI Engine Indicator / Settings Button -->
         <button id="openSettingsBtn" class="flex items-center space-x-2 bg-slate-800 hover:bg-slate-700/80 border border-slate-700 text-xs px-3 py-1.5 rounded-lg transition-colors">
           <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" id="engineDot"></span>
-          <span id="engineBadge" class="text-slate-300 font-mono font-medium">Gemini 2.5 + Edge AI</span>
+          <span id="engineBadge" class="text-slate-300 font-mono font-medium">Gemini 2.5 Pro Active</span>
           <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -729,6 +742,17 @@
       </div>
 
       <div class="space-y-3 text-xs">
+        <div>
+          <label class="block text-slate-300 font-medium mb-1">Active AI Model Version</label>
+          <select id="modalModelSelect" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white outline-none">
+            <option value="gemini-2.5-pro" selected>Gemini 2.5 Pro (Flagship Reasoning & Analysis)</option>
+            <option value="gemini-2.5-flash">Gemini 2.5 Flash (Low-Latency Speed)</option>
+            <option value="gemini-1.5-pro">Gemini 1.5 Pro (Extended Multi-Modal Context)</option>
+            <option value="edge-ai">AeroShield Edge Environmental AI (Offline Resilient)</option>
+          </select>
+          <p class="text-[10px] text-slate-400 mt-1">Switch to Gemini 2.5 Pro for state-of-the-art multi-factor health reasoning.</p>
+        </div>
+
         <div>
           <label class="block text-slate-300 font-medium mb-1">Google Gemini API Key</label>
           <input type="password" id="geminiApiKeyInput" placeholder="Enter AIzaSy..." class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white outline-none">
