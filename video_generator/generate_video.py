@@ -615,15 +615,14 @@ def main():
 
     print(f">>> Rendered all {frame_counter} frames. Encoding with FFmpeg...")
 
-    # Encode with FFmpeg
+    # Encode with FFmpeg using available H.264 encoder (libopenh264 or mpeg4)
     ffmpeg_cmd = [
         "ffmpeg", "-y",
         "-framerate", str(FPS),
         "-i", os.path.join(TEMP_DIR, "frame_%05d.jpg"),
         "-i", AUDIO_PATH,
-        "-c:v", "libx264",
-        "-preset", "medium",
-        "-crf", "20",
+        "-c:v", "libopenh264",
+        "-b:v", "4M",
         "-pix_fmt", "yuv420p",
         "-c:a", "aac",
         "-b:a", "192k",
