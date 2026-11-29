@@ -21,17 +21,122 @@ SUPPORTED_MODELS = {
     "edge-ai": "AeroShield Edge Environmental AI (Offline Resilient)"
 }
 
+PROJECT_ENV_FILE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".env"))
+HOME_ENV_FILE = os.path.expanduser("~/.env")
+
+
+def _read_env_file(path: str) -> Dict[str, str]:
+    """Read key=value pairs from a dotenv file without extra dependencies."""
+    values: Dict[str, str] = {}
+    if not os.path.isfile(path):
+        return values
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            for raw_line in fh:
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("export "):
+                    line = line[7:].strip()
+                if "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if k:
+                    values[k] = v
+    except OSError as exc:
+        logger.warning(f"Could not read env file {path}: {exc}")
+    return values
+
+
+def _upsert_env_key(path: str, var_name: str, value: str) -> None:
+    """Persist a credential cleanly into a separate dotenv file (chmod 600)."""
+    lines: List[str] = []
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as fh:
+            lines = fh.readlines()
+
+    updated = False
+    new_lines: List[str] = []
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if stripped.startswith(f"{var_name}=") or stripped.startswith(f"export {var_name}="):
+            if not updated:
+                new_lines.append(f"{var_name}={value}\n")
+                updated = True
+        else:
+            new_lines.append(raw_line)
+    if not updated:
+        if new_lines and not new_lines[-1].endswith("\n"):
+            new_lines[-1] += "\n"
+        new_lines.append(f"{var_name}={value}\n")
+
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.writelines(new_lines)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 class AeroShieldAIEngine:
     def __init__(self, api_key: Optional[str] = None, default_model: str = "gemini-2.5-pro"):
-        self.api_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        self.env_file_path = PROJECT_ENV_FILE
+        self._env_mtime: Optional[float] = None
+        self.key_source = "None"
+        self.api_key = None
         self.current_model = default_model
         self.client = None
         self.has_working_gemini = False
+        self._resolve_api_key(explicit_key=api_key)
         self._init_gemini()
 
-    def update_api_key(self, key: str) -> bool:
-        """Dynamically configure Gemini API key from the frontend UI or environment."""
-        self.api_key = key.strip()
+    def _resolve_api_key(self, explicit_key: Optional[str] = None) -> None:
+        """Resolve key preferring the dedicated .env file, then ~/.env, then shell env."""
+        if explicit_key:
+            self.api_key = explicit_key.strip()
+            self.key_source = "Explicit / UI configuration"
+            return
+
+        for label, path in [("Project .env file", self.env_file_path), ("User ~/.env file", HOME_ENV_FILE)]:
+            env_vars = _read_env_file(path)
+            file_key = env_vars.get("GEMINI_API_KEY") or env_vars.get("GOOGLE_API_KEY")
+            if file_key:
+                self.api_key = file_key
+                self.key_source = label
+                if path == self.env_file_path and os.path.isfile(path):
+                    self._env_mtime = os.path.getmtime(path)
+                return
+
+        env_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        if env_key:
+            self.api_key = env_key
+            self.key_source = "Environment variable"
+        else:
+            self.api_key = None
+            self.key_source = "None (Edge AI fallback)"
+
+    def refresh_env_key(self) -> None:
+        """Reload the separate .env file automatically if its mtime changes."""
+        if not os.path.isfile(self.env_file_path):
+            return
+        mtime = os.path.getmtime(self.env_file_path)
+        if self._env_mtime != mtime:
+            self._env_mtime = mtime
+            self._resolve_api_key()
+            self._init_gemini()
+
+    def update_api_key(self, key: str, persist: bool = True) -> bool:
+        """Dynamically configure Gemini API key and persist it in the separate .env file."""
+        clean_key = key.strip()
+        if persist and clean_key:
+            _upsert_env_key(self.env_file_path, "GEMINI_API_KEY", clean_key)
+            self._env_mtime = os.path.getmtime(self.env_file_path)
+            self.key_source = "Project .env file"
+        else:
+            self.key_source = "UI session" if clean_key else "None (Edge AI fallback)"
+        self.api_key = clean_key or None
         return self._init_gemini()
 
     def set_model(self, model_name: str) -> str:
@@ -42,6 +147,7 @@ class AeroShieldAIEngine:
 
     def _init_gemini(self) -> bool:
         if not self.api_key:
+            self.client = None
             self.has_working_gemini = False
             return False
         try:
@@ -52,6 +158,7 @@ class AeroShieldAIEngine:
             return True
         except Exception as e:
             logger.warning(f"Gemini client initialization failed: {e}. Edge AI fallback will be active.")
+            self.client = None
             self.has_working_gemini = False
             return False
 
@@ -67,6 +174,7 @@ class AeroShieldAIEngine:
         """
         Processes user query through Gemini (Pro/Flash) or Edge Environmental AI.
         """
+        self.refresh_env_key()
         chosen_model = model or self.current_model
         if chosen_model == "edge-ai":
             force_edge_ai = True
@@ -152,6 +260,25 @@ Guidelines:
         has_elderly = family_profile.get("elderly", 0) > 0
         has_vulnerable = has_kids or has_elderly or family_profile.get("has_asthma_respiratory", False)
         work_mode = family_profile.get("work_mode", "Hybrid Commuter")
+        heating_source = family_profile.get("heating_source", "Electric Convector")
+        is_clean_heat = "Electric" in heating_source or "Oil-Filled" in heating_source
+        is_low_emission_transit = work_mode in ("Work From Home", "Hybrid Commuter")
+
+        commute_action = (
+            "Commute Strategy: Working from home eliminates peak roadside diesel exposure — keep indoor filtration running on medium."
+            if work_mode == "Work From Home"
+            else "Commute Strategy: Use electric Metro rail or sealed cabin AC on internal recirculation (Fresh Air intake OFF); wear a fit-sealed N95/FFP2 outdoors."
+        )
+        heating_action = (
+            f"Clean heating active ({heating_source}): Zero indoor combustion emissions. Add a ceramic water bowl nearby to sustain 40–50% RH."
+            if is_clean_heat
+            else f"Urgent Heating Upgrade ({heating_source}): Replace unvented combustion stoves immediately with an oil-filled radiator or infrared radiant panel to eliminate lethal indoor CO and black carbon."
+        )
+        vulnerability_note = (
+            "Pediatric & Senior Care Priority: Monitor morning peak flow / wheezing and perform gentle saline nasal rinse."
+            if has_vulnerable
+            else "Preventive Respiratory Shield: Protect baseline lung capacity during extreme inversion hours."
+        )
 
         routine_blocks = [
             {
@@ -159,7 +286,7 @@ Guidelines:
                 "phase": "Dawn Inversion Lockdown",
                 "inversion_state": "CRITICAL TRAPPING (PBL < 150m)",
                 "ambient_pm25_est": f"{round(city['pm25'] * 1.35, 1)} µg/m³",
-                "vulnerability_flag": "HIGH RISK for school children & elderly morning walkers",
+                "vulnerability_flag": f"HIGH RISK • {vulnerability_note}",
                 "actions": [
                     "Keep all doors, balcony gaps, and window seams sealed with draft stoppers.",
                     "Cancel outdoor morning walks/runs. High exertion at this hour deposits 4x more soot in deep lung alveoli.",
@@ -173,9 +300,9 @@ Guidelines:
                 "phase": "Morning Rush Hour Smog Surge",
                 "inversion_state": "SEVERE MIX (Exhaust + Thermal Inversion Cap)",
                 "ambient_pm25_est": f"{round(city['pm25'] * 1.2, 1)} µg/m³",
-                "vulnerability_flag": "Commuter & Indoor Office Focus",
+                "vulnerability_flag": f"Work Mode: {work_mode}",
                 "actions": [
-                    f"Commute Strategy: If {work_mode == 'Work From Home'}, stay indoor and operate fan on medium. If commuting, use Metro rail or sealed car with internal AC re-circulation (Fresh Air intake OFF).",
+                    commute_action,
                     "Do NOT dry sweep or vacuum without HEPA exhaust. Use damp micro-fiber wet mopping to prevent dust resuspension.",
                     "Hydration hack: Sip warm water or ginger-tulsi tea to stimulate mucosal clearance in upper airway."
                 ],
@@ -214,10 +341,10 @@ Guidelines:
                 "ambient_pm25_est": f"{round(city['pm25'] * 1.25, 1)} µg/m³",
                 "vulnerability_flag": "Vulnerable Airways Recovery & Saline Rinse",
                 "actions": [
-                    "Clean heating only: Use infrared quartz radiant or oil-filled radiator. Strictly avoid biomass, charcoal angithi, or unvented kerosene heaters.",
+                    heating_action,
                     "Saline nasal rinse / steam inhalation for children and asthmatics to clear trapped coarse dust from nasal passages.",
                     "Bedroom micro-climate: Move DIY Corsi-Rosenthal box or HEPA unit to bedroom, set to whisper-quiet or continuous low speed 30 minutes before sleep.",
-                    "Relative humidity target: Maintain 40-50% RH using a water bowl on radiant heater to prevent airway dessication."
+                    "Relative humidity target: Maintain 40-50% RH using a water bowl near radiant heater to prevent airway desiccation."
                 ],
                 "impact_explained": "8 hours of filtered sleep in <25 µg/m³ indoor air lowers nighttime bronchial inflammation and prevents morning asthma exacerbations by 74%."
             }
@@ -229,7 +356,9 @@ Guidelines:
             indoor_mitigated_pm25=28.0,
             commute_unmitigated_pm25=city["pm25"] * 1.1,
             commute_mitigated_pm25=45.0,
-            demographics=family_profile
+            demographics=family_profile,
+            switched_to_clean_heat=is_clean_heat,
+            opted_for_low_emission_transit=is_low_emission_transit
         )
 
         return {

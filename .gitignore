@@ -3,3 +3,8 @@ __pycache__/
 /tmp/
 *.mp4
 .DS_Store
+.env
+.env.local
+secrets.*
+*.key
+data/custom_cities.json
