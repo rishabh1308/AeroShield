@@ -7,7 +7,7 @@
 
 const state = {
   currentCityId: 'delhi_ncr',
-  currentModel: 'gemini-2.5-pro',
+  currentModel: 'gemini-flash-lite-latest',
   currentCityData: null,
   citiesList: [],
   inversionData: null,
@@ -225,7 +225,7 @@ function populateSampleChat() {
       <div class="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center justify-center font-bold text-xs shrink-0">AI</div>
       <div class="chat-bubble-ai space-y-2">
         <div class="flex items-center justify-between text-[11px] text-stone-500 border-b border-stone-200 pb-1 mb-2">
-          <span class="font-mono text-emerald-700 font-semibold">Gemini 2.5 Pro + AeroShield Environmental Engine</span>
+          <span class="font-mono text-emerald-700 font-semibold">Gemini Flash-Lite + AeroShield Environmental Engine</span>
           <span>AQI: 435 | Vent: 13:30 – 15:30</span>
         </div>
         <p><strong>🚨 Pediatric Asthma Alert for Delhi NCR:</strong> Today's shallow boundary layer (135m) traps high diesel soot and ammonium sulfate salts near ground level.</p>

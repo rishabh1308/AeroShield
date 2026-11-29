@@ -119,7 +119,7 @@ class ChatRequest(BaseModel):
     message: str
     city_id: str = "delhi_ncr"
     family_profile: Optional[Dict[str, Any]] = None
-    model: Optional[str] = "gemini-2.5-pro"
+    model: Optional[str] = None
     force_edge_ai: bool = False
 
 class KeyConfig(BaseModel):
@@ -168,7 +168,7 @@ class AddCityRequest(BaseModel):
 @app.get("/api/status")
 def get_status():
     engine.refresh_env_key()
-    active_label = SUPPORTED_MODELS.get(engine.current_model, "Google Gemini 2.5 Pro") if engine.has_working_gemini else "AeroShield Edge Environmental AI (Offline Resilient)"
+    active_label = SUPPORTED_MODELS.get(engine.current_model, "Gemini Flash-Lite (Fast & Light Default)") if engine.has_working_gemini else "AeroShield Edge Environmental AI (Offline Resilient)"
     return {
         "status": "online",
         "service": "AeroShield AI",

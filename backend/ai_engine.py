@@ -1,7 +1,7 @@
 """
 AeroShield AI - GenAI Environmental Intelligence Assistant
-Integrates Google Gemini 2.5 Pro (Flagship Reasoning), Gemini 2.5 Flash,
-and Gemini 1.5 Pro with an Edge Expert Environmental System
+Integrates Google Gemini Flash-Lite (Fast & Light Default), Gemini 3.5 Flash,
+and Gemini 3.8 Flash with an Edge Expert Environmental System
 as an offline-resilient, multi-modal reasoning engine for winter smog navigation.
 """
 
@@ -14,12 +14,20 @@ from smog_physics import InversionPhysics, IAQPhysics, HealthImpactMetrics, URBA
 logger = logging.getLogger("AeroShieldAI.Engine")
 logging.basicConfig(level=logging.INFO)
 
+DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
+
 SUPPORTED_MODELS = {
-    "gemini-2.5-pro": "Gemini 2.5 Pro (Flagship Deep Reasoning)",
-    "gemini-2.5-flash": "Gemini 2.5 Flash (Low Latency / High Speed)",
-    "gemini-1.5-pro": "Gemini 1.5 Pro (Extended Context)",
+    "gemini-flash-lite-latest": "Gemini Flash-Lite (Fast & Light Default)",
+    "gemini-3.5-flash": "Gemini 3.5 Flash (Balanced Speed & Reasoning)",
+    "gemini-3.8-flash": "Gemini 3.8 Flash (Deep Reasoning)",
     "edge-ai": "AeroShield Edge Environmental AI (Offline Resilient)"
 }
+
+FALLBACK_CLOUD_MODELS = (
+    "gemini-flash-lite-latest",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+)
 
 PROJECT_ENV_FILE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".env"))
 HOME_ENV_FILE = os.path.expanduser("~/.env")
@@ -81,7 +89,7 @@ def _upsert_env_key(path: str, var_name: str, value: str) -> None:
 
 
 class AeroShieldAIEngine:
-    def __init__(self, api_key: Optional[str] = None, default_model: str = "gemini-2.5-pro"):
+    def __init__(self, api_key: Optional[str] = None, default_model: str = DEFAULT_GEMINI_MODEL):
         self.env_file_path = PROJECT_ENV_FILE
         self._env_mtime: Optional[float] = None
         self.key_source = "None"
@@ -217,29 +225,37 @@ Guidelines:
                     system_instruction=system_instruction,
                     temperature=0.3,
                     max_output_tokens=2048,
+                    http_options=types.HttpOptions(timeout=20000),
                 )
 
-                # Make call with selected flagship model (default: gemini-2.5-pro)
-                response = self.client.models.generate_content(
-                    model=chosen_model if chosen_model != "edge-ai" else "gemini-2.5-pro",
-                    contents=message,
-                    config=config
-                )
+                candidates: List[str] = []
+                for cand in (chosen_model, *FALLBACK_CLOUD_MODELS):
+                    if cand and cand != "edge-ai" and cand not in candidates:
+                        candidates.append(cand)
 
-                if response and response.text:
-                    model_label = SUPPORTED_MODELS.get(chosen_model, f"Google {chosen_model}")
-                    return {
-                        "source": f"{model_label} (Cloud Neural Engine)",
-                        "model": chosen_model,
-                        "response": response.text,
-                        "aqi_context": current_aqi,
-                        "pm25_context": current_pm25,
-                        "ventilation_window": vent_window,
-                        "inversion_status": inversion,
-                        "action_cards": self._extract_action_cards(message, city_data, family)
-                    }
+                for cand_model in candidates:
+                    try:
+                        response = self.client.models.generate_content(
+                            model=cand_model,
+                            contents=message,
+                            config=config
+                        )
+                        if response and response.text:
+                            model_label = SUPPORTED_MODELS.get(cand_model, f"Google {cand_model}")
+                            return {
+                                "source": f"{model_label} (Cloud Neural Engine)",
+                                "model": cand_model,
+                                "response": response.text,
+                                "aqi_context": current_aqi,
+                                "pm25_context": current_pm25,
+                                "ventilation_window": vent_window,
+                                "inversion_status": inversion,
+                                "action_cards": self._extract_action_cards(message, city_data, family)
+                            }
+                    except Exception as model_err:
+                        logger.warning(f"Gemini model ({cand_model}) attempt failed: {model_err}")
             except Exception as e:
-                logger.warning(f"Live Gemini API ({chosen_model}) request failed: {e}. Falling back gracefully to Edge AI Engine.")
+                logger.warning(f"Live Gemini API setup failed: {e}. Falling back gracefully to Edge AI Engine.")
 
         # Fallback to Edge Environmental AI Engine
         return self._edge_ai_reasoning(message, city_data, family)
